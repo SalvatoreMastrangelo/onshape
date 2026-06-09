@@ -7,7 +7,9 @@ existing documents, and export geometry (STL/STEP).
 
 It ships a minimal, dependency-light Python client (`scripts/onshape_api.py`)
 plus reference docs that capture the API quirks that actually bite in practice
-(signing, payload schemas, rate limits, export redirects).
+(signing, payload schemas, rate limits, export redirects). It also ships
+`feature_builders.py` for authoring geometry in code — parametric
+sketch/extrude/chamfer/fillet builders with a `PartStudio` handle.
 
 ## How it works
 
@@ -106,6 +108,16 @@ did, wid = doc["id"], doc["defaultWorkspace"]["id"]
 ps = c.create_part_studio(did, wid, "Part Studio 1")
 ```
 
+Or author geometry in code with `feature_builders` (everything in meters):
+
+```python
+from feature_builders import PartStudio, sketch, circle, extrude
+
+ps = PartStudio(c, did, wid, eid)         # a Part Studio handle
+sk = ps.add(sketch("Sketch 1", circle("c1", 0, 0, 0.02)))   # r = 20 mm
+ps.add(extrude("Extrude 1", sk, 0.005))                     # 5 mm thick
+```
+
 ## Repository structure
 
 ```
@@ -113,7 +125,8 @@ onshape/
 ├── SKILL.md                              # the skill: operating procedure + data model
 ├── README.md                             # this file
 ├── scripts/
-│   └── onshape_api.py                    # HMAC-signed REST client + convenience methods
+│   ├── onshape_api.py                    # HMAC-signed REST client + convenience methods
+│   └── feature_builders.py               # parametric sketch/feature builders + PartStudio handle
 └── references/
     ├── endpoints-and-payloads.md         # endpoint map and feature-payload shapes
     ├── lessons-learned.md                # verified fixes for the common 400s/401s

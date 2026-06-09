@@ -24,7 +24,9 @@ Credentials:
 
 import os
 import re
+import sys
 import json
+import time
 import base64
 import hashlib
 import hmac
@@ -54,7 +56,7 @@ class OnshapeError(RuntimeError):
 
 
 class OnshapeClient:
-    def __init__(self, access_key=None, secret_key=None, base_url=DEFAULT_BASE):
+    def __init__(self, access_key=None, secret_key=None, base_url=DEFAULT_BASE, auto_retry=False, max_retries=8):
         access_key = access_key or os.environ.get("ONSHAPE_ACCESS_KEY")
         secret_key = secret_key or os.environ.get("ONSHAPE_SECRET_KEY")
         if not access_key or not secret_key:
@@ -65,6 +67,8 @@ class OnshapeClient:
         self.access_key = access_key.encode("utf-8")
         self.secret_key = secret_key.encode("utf-8")
         self.base_url = base_url.rstrip("/")
+        self.auto_retry = auto_retry      # on 429, sleep Retry-After and retry
+        self.max_retries = max_retries
 
     # ---- low-level signing -------------------------------------------------
     @staticmethod
@@ -91,6 +95,25 @@ class OnshapeClient:
         }
 
     def request(self, method, path, query=None, body=None):
+        """Signed request. With auto_retry=True, transparently waits out HTTP 429
+        rate limits (honouring the Retry-After header) and retries up to
+        max_retries times. 402 (annual quota exhausted) and every other error are
+        never retried -- they raise immediately. See references/api-efficiency.md."""
+        attempt = 0
+        while True:
+            try:
+                return self._request_once(method, path, query, body)
+            except OnshapeError as e:
+                if (not self.auto_retry or e.status_code != 429
+                        or attempt >= self.max_retries):
+                    raise
+                wait = (e.retry_after + 2) if e.retry_after else min(2 ** attempt + 1, 60)
+                attempt += 1
+                print(f"  [429] {method} {path} -- waiting {wait}s "
+                      f"(retry {attempt}/{self.max_retries})", file=sys.stderr, flush=True)
+                time.sleep(wait)
+
+    def _request_once(self, method, path, query=None, body=None):
         """path must start with /api/...  query is a dict. body is a dict (JSON)."""
         method = method.upper()
         query_string = urlencode(query or {})
@@ -140,9 +163,39 @@ class OnshapeClient:
     def list_elements(self, did, wid):
         return self.request("GET", f"/api/{API_VERSION}/documents/d/{did}/w/{wid}/elements")
 
+    def delete_element(self, did, wid, eid):
+        """Delete a tab (Part Studio / Assembly / etc.). Handy for idempotent
+        rebuilds: remove the old element, then recreate it from scratch."""
+        return self.request("DELETE", f"/api/{API_VERSION}/elements/d/{did}/w/{wid}/e/{eid}")
+
     # ---- part studio features (the "create bodies" surface) ----------------
     def get_features(self, did, wid, eid):
         return self.request("GET", self._ps(did, wid, eid) + "/features")
+
+    def get_parts(self, did, wid, eid):
+        """List the parts in a Part Studio. Each item has a `partId` you need for
+        metadata, mass properties, per-part STL export, assembly insertion, etc."""
+        return self.request("GET", f"/api/{API_VERSION}/parts/d/{did}/w/{wid}/e/{eid}")
+
+    # ---- part metadata (name / colour) ----
+    def set_part_metadata(self, did, wid, eid, part_id, name=None, color=None):
+        """Rename a part and/or set its appearance colour. Onshape's metadata API
+        keys properties by opaque propertyId; the two you almost always want:
+            name        -> 57f3fb8efa3416c06701d60d  (value = the string)
+            appearance  -> 57f3fb8efa3416c06701d60c  (value = {color:{red,green,
+                           blue}, opacity, isGenerated})
+        `color` is an (r, g, b) tuple, each 0-255."""
+        props = []
+        if name is not None:
+            props.append({"propertyId": "57f3fb8efa3416c06701d60d", "value": name})
+        if color is not None:
+            r, g, b = color
+            props.append({"propertyId": "57f3fb8efa3416c06701d60c",
+                          "value": {"color": {"red": r, "green": g, "blue": b},
+                                    "opacity": 255, "isGenerated": False}})
+        return self.request("POST",
+                            f"/api/{API_VERSION}/metadata/d/{did}/w/{wid}/e/{eid}/p/{part_id}",
+                            body={"jsonType": "metadata-part", "properties": props})
 
     def add_feature(self, did, wid, eid, feature):
         """feature = a BTFeature dict (see references/endpoints-and-payloads.md).
@@ -184,6 +237,24 @@ class OnshapeClient:
         if part_id:
             body["partId"] = part_id
         return self.request("POST", self._asm(did, wid, eid) + "/instances", body=body)
+
+    def add_transformed_instance(self, did, wid, eid, source_did, source_eid, transform,
+                                 source_wvm="w", source_wvmid=None, is_relative=False):
+        """Insert a part studio into an assembly AT A GIVEN POSITION. Plain
+        add_instance drops parts at the origin; this places them. `transform` is a
+        16-element ROW-MAJOR 4x4 matrix; the translation lives in the last column
+        (indices 3, 7, 11) in METERS. Identity-with-offset example (move +28mm in
+        z): [1,0,0,0, 0,1,0,0, 0,0,1,0.028, 0,0,0,1]. Uses POST
+        .../transformedinstances."""
+        inst = {"documentId": source_did, "elementId": source_eid,
+                "isWholePartStudio": True, "isAssembly": False}
+        if source_wvm == "v":
+            inst["versionId"] = source_wvmid
+        else:
+            inst["workspaceId"] = source_wvmid or wid
+        body = {"isRelative": is_relative,
+                "transformGroups": [{"transform": list(transform), "instances": [inst]}]}
+        return self.request("POST", self._asm(did, wid, eid) + "/transformedinstances", body=body)
 
     def get_assembly(self, did, wid, eid):
         return self.request("GET", self._asm(did, wid, eid))

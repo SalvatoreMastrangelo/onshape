@@ -11,8 +11,9 @@ Explorer**: https://cad.onshape.com/glassworks/explorer/
 3. The capture-and-replay recipe (do this for real feature creation)
 4. FeatureScript evaluation
 5. Assemblies
-6. Export
-7. Gotchas
+6. Part metadata (name/colour)
+7. Export
+8. Gotchas
 
 ---
 
@@ -48,6 +49,18 @@ A `BTFeature` is a typed JSON object. A minimal extrude looks structurally like:
 }
 ```
 Do not author these from scratch in production — use the recipe below.
+
+Third option: `scripts/feature_builders.py` ships ready-made parametric
+constructors — sketch entities (`origin_arc, radial_line, line2, annular_sector,
+circle, rect`), features (`sketch, extrude, chamfer, fillet`), the deterministic
+default-plane ids `TOP/FRONT/RIGHT`, a `PartStudio(client, did, wid, eid)` handle
+(`.add(feature)`, `.fs_raw/.fs/.edges`, `.check(label)`), and `render(...)`. Use
+it when a build is fully analytic/parametric. **All coordinates are in meters**
+(`0.05` = 50 mm); feature quantities auto-convert to mm expression strings. A full
+circle must be built as **two half-arcs** (a single 0..π arc can't bound a region)
+— `circle()` does this for you. Extrude booleans default to `defaultScope=True`,
+which silently merges against **all** bodies (the classic merge trap); pass an
+explicit list of body ids to scope it.
 
 ## 3. The capture-and-replay recipe (the reliable way)
 1. In the Onshape UI, manually create the feature you want (e.g. a sketch + an
@@ -91,7 +104,54 @@ element and reference the custom feature from the Part Studio.
 Insert from a **version** (set `versionId` instead of `workspaceId`) when you
 want the assembly to reference a frozen state rather than the live workspace.
 
-## 6. Export (connects to printing / sim)
+Plain `instances` only drops parts at the origin. To **position** a part, POST to
+`transformedinstances` with a 16-element row-major 4×4 transform — the translation
+sits in the last column (indices **3, 7, 11**) in **meters**:
+```json
+{
+  "isRelative": false,
+  "transformGroups": [
+    {
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0.028, 0,0,0,1],
+      "instances": [
+        {"documentId":"...","elementId":"...","workspaceId":"...",
+         "isWholePartStudio":true,"isAssembly":false}
+      ]
+    }
+  ]
+}
+```
+The example above offsets the part +28 mm in z. Client helpers:
+`add_instance(...)` (origin only) and `add_transformed_instance(did, wid, eid,
+source_did, source_eid, transform, ...)`.
+
+## 6. Part metadata (name/colour)
+| Action | Method | Path |
+|---|---|---|
+| List parts (get `partId`) | GET | `/api/v10/parts/d/{did}/w/{wid}/e/{eid}` |
+| Set part name / colour | POST | `/api/v10/metadata/d/{did}/w/{wid}/e/{eid}/p/{partId}` |
+
+Properties are keyed by opaque `propertyId`. The two you almost always want:
+
+| Property | propertyId | Value |
+|---|---|---|
+| Name | `57f3fb8efa3416c06701d60d` | the string |
+| Appearance / colour | `57f3fb8efa3416c06701d60c` | `{"color":{"red":R,"green":G,"blue":B},"opacity":255,"isGenerated":false}` (R/G/B 0–255) |
+
+```json
+{
+  "jsonType": "metadata-part",
+  "properties": [
+    {"propertyId":"57f3fb8efa3416c06701d60d","value":"Rotor"},
+    {"propertyId":"57f3fb8efa3416c06701d60c",
+     "value":{"color":{"red":200,"green":40,"blue":40},"opacity":255,"isGenerated":false}}
+  ]
+}
+```
+Client helpers: `get_parts(did, wid, eid)` and
+`set_part_metadata(did, wid, eid, part_id, name=..., color=(r,g,b))`.
+
+## 7. Export (connects to printing / sim)
 | Format | Path |
 |---|---|
 | STL (mesh, for 3D printing) | GET `.../partstudios/.../stl?mode=binary&units=millimeter` |
@@ -101,7 +161,7 @@ STL is synchronous and returns bytes. STEP/Parasolid go through the async
 translation endpoint: POST to start, then GET `/api/v10/translations/{id}` until
 `requestState == "DONE"`, then download from the returned `resultExternalDataIds`.
 
-## 7. Gotchas
+## 8. Gotchas
 - **401 Unauthorized**: almost always the signing string. Check field order
   (method, nonce, date, content-type, path, query), lowercase, trailing `\n`,
   and that the Date header is English RFC-1123 (locale bug).

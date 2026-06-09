@@ -52,7 +52,12 @@ conversation instead. Work through these steps:
    it back. You replay Onshape's own valid output, sidestepping schema drift.
 2. **FeatureScript.** For algorithmic/parametric geometry — store it in a Feature
    Studio or run `eval_featurescript` for measurements/queries.
-3. **Hand-built payloads.** Only when you already know the schema; brittle.
+3. **Code-authored payloads via `scripts/feature_builders.py`.** Hand-built JSON
+   is brittle alone, but this module packages the verified `BTFeature`/`BTMSketch`
+   shapes (sketch, extrude with boolean-scope handling, chamfer, fillet,
+   circle-as-two-arcs, `annular_sector`, etc.) plus a `PartStudio` handle. Reach
+   for it when the design is analytic/parametric — coords in meters, feature
+   quantities auto-converted to mm.
 
 See `references/endpoints-and-payloads.md` before writing feature payloads, and
 `references/lessons-learned.md` for verified fixes to the 400s/401s that bite in
@@ -80,6 +85,16 @@ c.update_feature(did, wid, eid, feature_id, edited_feature)
 asm = c.create_assembly(did, wid, "Drone Assembly")
 c.add_instance(did, wid, asm["id"], source_did=did, source_eid=ps["id"])
 ```
+**Author geometry in code**
+```python
+from onshape_api import OnshapeClient
+from feature_builders import PartStudio, sketch, extrude, circle
+c = OnshapeClient(auto_retry=True)
+ps = PartStudio(c, did, wid, ps_eid)
+sk = ps.add(sketch("Boss", circle("b_", 0.0, 0.0, 0.025)))  # 25mm-radius, meters
+ps.add(extrude("Boss", sk, 0.010))                           # 10mm deep
+ps.check("after boss")                                       # GET-only regen check
+```
 **Export for fabrication / simulation**
 ```python
 open("wing.stl","wb").write(c.export_stl(did, wid, eid))
@@ -90,6 +105,9 @@ open("wing.stl","wb").write(c.export_stl(did, wid, eid))
 - Writes hit the LIVE workspace. Create a version before destructive/bulk edits,
   and confirm what will change first.
 - The API is rate-limited; batch reads, avoid tight polling loops.
+  `OnshapeClient(auto_retry=True)` waits out 429s automatically (honouring
+  Retry-After; never retries the 402 annual-quota error) — see
+  `references/api-efficiency.md`.
 - If a call 404s, reconcile `API_VERSION` in `scripts/onshape_api.py` with the
   Glassworks explorer (https://cad.onshape.com/glassworks/explorer/).
 
