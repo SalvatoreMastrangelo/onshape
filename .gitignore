@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Onshape exports / scratch outputs
+*.stl
+*.step
+*.stp
+
+# OS / editor
+.DS_Store

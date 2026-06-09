@@ -92,3 +92,27 @@ open("wing.stl","wb").write(c.export_stl(did, wid, eid))
 - The API is rate-limited; batch reads, avoid tight polling loops.
 - If a call 404s, reconcile `API_VERSION` in `scripts/onshape_api.py` with the
   Glassworks explorer (https://cad.onshape.com/glassworks/explorer/).
+
+## Maintaining this skill
+
+This skill is a git repo (https://github.com/SalvatoreMastrangelo/onshape).
+**Whenever you change any of its own files — `SKILL.md`, `README.md`, any
+`references/*.md`, or any helper/utility script under `scripts/` — you MUST
+commit and push that change.** A skill improvement that lives only on this
+machine is lost to every other session and user.
+
+After editing skill files:
+
+```bash
+cd ~/.claude/skills/onshape   # the skill's repo root
+git add -A
+git commit -m "<what changed and why>"
+git push
+```
+
+Notes:
+- This applies only to edits to the skill's own files, not to user CAD work or
+  outputs produced in their project.
+- Keep the commit message specific (e.g. "lessons-learned: fix chamfer enum").
+- If the push fails (no remote/auth), tell the user and leave the commit staged
+  rather than silently dropping it.
