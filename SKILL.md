@@ -95,11 +95,35 @@ open("wing.stl","wb").write(c.export_stl(did, wid, eid))
 
 ## Maintaining this skill
 
+### Learn from your mistakes (update skill memory)
+
+`references/lessons-learned.md` is this skill's persistent memory. **Whenever you
+hit and resolve a mistake — a 4xx/5xx, a wrong payload shape, a FeatureScript
+error, a bad assumption about the data model, an export that needed special
+handling — you MUST record it there so neither you nor any future session repeats
+it.** Treat a debugging session that produced a fix but no logged lesson as
+unfinished work.
+
+How to log it:
+- Append a numbered entry in the existing **symptom → cause → fix** format. Be
+  specific: include the exact error text, the call that triggered it, and the
+  precise correction.
+- If the fix belongs in code (e.g. a client helper sent the wrong default),
+  patch `scripts/onshape_api.py` too and reference it in the lesson.
+- If a lesson is now wrong or superseded, correct it rather than leaving stale
+  guidance.
+
+These updates only help others once pushed — so they fall under the commit-and-
+push rule below.
+
+### Commit and push every change
+
 This skill is a git repo (https://github.com/SalvatoreMastrangelo/onshape).
 **Whenever you change any of its own files — `SKILL.md`, `README.md`, any
-`references/*.md`, or any helper/utility script under `scripts/` — you MUST
-commit and push that change.** A skill improvement that lives only on this
-machine is lost to every other session and user.
+`references/*.md` (including a new lessons-learned entry), or any helper/utility
+script under `scripts/` — you MUST commit and push that change.** A skill
+improvement that lives only on this machine is lost to every other session and
+user.
 
 After editing skill files:
 
